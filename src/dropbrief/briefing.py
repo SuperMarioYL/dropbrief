@@ -18,9 +18,19 @@ from pathlib import Path
 
 from . import ArchDelta, DropBrief, LiveStatus, WorthSwitch
 from .registry import ModelRecord
+from .snapshot import atomic_write_text
 
 # A flat model id like "Qwen/Qwen3.8-27B" -> a filesystem-safe briefing stem.
 _BRIEFING_NAME = "dropbrief-{stem}-{date}.md"
+
+
+def _has_compared_fields(arch: ArchDelta) -> bool:
+    """Whether the delta compared any config field at all.
+
+    Zero compared fields means the configs were empty or error-shaped; that is
+    indeterminate, not "identical architecture".
+    """
+    return bool(arch.changed_fields) or arch.unchanged_count > 0
 
 
 def decide_worth_switch(live: LiveStatus, arch: ArchDelta) -> WorthSwitch:
@@ -34,6 +44,17 @@ def decide_worth_switch(live: LiveStatus, arch: ArchDelta) -> WorthSwitch:
     """
     quants = [q for q in live.quant_inventory if q.live]
     quant_available = bool(quants)
+    if not _has_compared_fields(arch):
+        return WorthSwitch(
+            verdict="hold",
+            rationale=(
+                "配置中没有可比较字段，无法判定架构是否变更 —— "
+                "请先核查 config.json 是否完整，再评估是否切换。"
+            ),
+            arch_changed=False,
+            quant_available=quant_available,
+            reconfig_cost="unknown",
+        )
     arch_changed = not arch.is_identical_arch
     reconfig_cost = "high" if arch_changed else "low"
 
@@ -85,11 +106,16 @@ def build_brief(
 def procurement_summary(brief: DropBrief) -> str:
     """One-line 信创 procurement-grade summary for a purchase memo."""
     ws = brief.worth_switch
-    arch_clause = (
-        f"架构相对 {brief.arch_delta.prior_model_id} 有 {len(brief.arch_delta.changed_fields)} 项变更"
-        if ws.arch_changed
-        else f"架构与 {brief.arch_delta.prior_model_id} 同构"
-    )
+    if not _has_compared_fields(brief.arch_delta):
+        arch_clause = (
+            f"架构无法判定（配置无可比较字段，对照 {brief.arch_delta.prior_model_id}）"
+        )
+    elif ws.arch_changed:
+        arch_clause = (
+            f"架构相对 {brief.arch_delta.prior_model_id} 有 {len(brief.arch_delta.changed_fields)} 项变更"
+        )
+    else:
+        arch_clause = f"架构与 {brief.arch_delta.prior_model_id} 同构"
     live_repos = [r.repo for r in brief.live_status.repos if r.live]
     surfaces = "/".join(sorted({r.surface for r in brief.live_status.repos if r.live})) or "无"
     quant_kinds = sorted({q.kind.upper() for q in brief.quant_inventory if q.live}) or ["无在线量化"]
@@ -141,11 +167,17 @@ def render_briefing(brief: DropBrief, *, offline: bool = False) -> str:
     from .archdiff import reproduce_reddit_finding
     from .archdiff import summarize as _summarize
 
-    lines.append(_summarize(arch))
-    citation = reproduce_reddit_finding(arch)
-    if citation:
-        lines.append("")
-        lines.append(f"- {citation}")
+    if not _has_compared_fields(arch):
+        lines.append(
+            f"{arch.model_id} 相对 {arch.prior_model_id} 的配置没有可比较字段，"
+            "无法判定架构是否变更。"
+        )
+    else:
+        lines.append(_summarize(arch))
+        citation = reproduce_reddit_finding(arch)
+        if citation:
+            lines.append("")
+            lines.append(f"- {citation}")
     lines.append("")
 
     # 3. 哪个量化能用
@@ -177,7 +209,7 @@ def write_briefing(brief: DropBrief, out_dir: Path | str = ".", *, offline: bool
     base = Path(out_dir)
     base.mkdir(parents=True, exist_ok=True)
     out = base / _BRIEFING_NAME.format(stem=stem, date=date)
-    out.write_text(render_briefing(brief, offline=offline), encoding="utf-8")
+    atomic_write_text(out, render_briefing(brief, offline=offline))
     return out
 
 

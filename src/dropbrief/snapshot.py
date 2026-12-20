@@ -19,6 +19,7 @@ Layout
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 
 from . import DropBrief
@@ -36,13 +37,37 @@ def _alias_dir(alias: str, base: Path) -> Path:
     return base / safe
 
 
+def atomic_write_text(path: Path, text: str) -> None:
+    """Write ``text`` atomically, leaving any previous file intact on failure.
+
+    The temp file lives in the target directory so ``os.replace`` stays on the
+    same filesystem. Snapshots and briefings travel through air-gap transfers;
+    a partial write must never truncate the last valid artifact.
+    """
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        with tmp.open("a", encoding="utf-8") as fh:
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
 def save_snapshot(brief: DropBrief, alias: str, snapshot_dir: Path | str = DEFAULT_SNAPSHOT_DIR) -> Path:
     """Write a DropBrief as a snapshot JSON (the connected run's export)."""
     base = Path(snapshot_dir)
     d = _alias_dir(alias, base)
     d.mkdir(parents=True, exist_ok=True)
     out = d / "brief.json"
-    out.write_text(brief.model_dump_json(indent=2), encoding="utf-8")
+    atomic_write_text(out, brief.model_dump_json(indent=2))
     return out
 
 
@@ -67,11 +92,12 @@ def load_snapshot(alias: str, snapshot_dir: Path | str | None = None) -> DropBri
         if candidate.exists():
             try:
                 return DropBrief.model_validate_json(candidate.read_text(encoding="utf-8"))
-            except ValueError as exc:
+            except (OSError, ValueError) as exc:
                 # pydantic ValidationError and JSON parse errors both ride
-                # ValueError. An air-gapped snapshot commonly arrives mangled
-                # (truncated email/IM attachment); a clear one-line message is
-                # the only failure mode the operator should ever see.
+                # ValueError; a directory or permission error is OSError. An
+                # air-gapped snapshot commonly arrives mangled (truncated
+                # email/IM attachment) or unreadable; a clear one-line message
+                # is the only failure mode the operator should ever see.
                 raise ValueError(_corrupt_message(alias, candidate, exc)) from exc
 
     raise FileNotFoundError(
@@ -81,8 +107,9 @@ def load_snapshot(alias: str, snapshot_dir: Path | str | None = None) -> DropBri
     )
 
 
-def _corrupt_message(alias: str, path: Path, exc: ValueError) -> str:
-    cause = str(exc).splitlines()[0][:160]
+def _corrupt_message(alias: str, path: Path, exc: BaseException) -> str:
+    lines = str(exc).splitlines()
+    cause = (lines[0] if lines else type(exc).__name__)[:160]
     return (
         f"corrupt offline snapshot for '{alias}': {path} ({cause}). "
         f"Re-copy it from a connected box (`dropbrief brief {alias} --save-snapshot`) "
@@ -100,6 +127,7 @@ def available_shipped() -> list[str]:
 
 
 __all__ = [
+    "atomic_write_text",
     "save_snapshot",
     "load_snapshot",
     "available_shipped",

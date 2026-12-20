@@ -205,3 +205,60 @@ def test_write_briefing_offline_flag_reaches_the_file(tmp_path):
     )
     path = write_briefing(brief, out_dir=tmp_path, offline=True)
     assert "离线快照" in path.read_text(encoding="utf-8")
+
+
+def test_write_briefing_partial_write_leaves_previous_file_intact(tmp_path, monkeypatch):
+    brief = build_brief(
+        load_default().resolve("qwen3.8-27b"),
+        _live(quants_live=True),
+        _delta(identical=True),
+        family="qwen3",
+    )
+    brief = brief.model_copy(update={"fetched_at": datetime(2026, 8, 16, tzinfo=timezone.utc)})
+    path = write_briefing(brief, out_dir=tmp_path)
+    before = path.read_bytes()
+
+    def failing_write_text(self, data, *args, **kwargs):
+        with open(self, "w", encoding=kwargs.get("encoding", "utf-8")) as fh:
+            fh.write(data[: len(data) // 2])
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", failing_write_text)
+    with pytest.raises(OSError):
+        write_briefing(brief, out_dir=tmp_path)
+    monkeypatch.undo()
+
+    assert path.read_bytes() == before
+    assert [p.name for p in tmp_path.iterdir()] == [path.name]
+
+
+def _empty_delta() -> ArchDelta:
+    # Zero compared fields: an empty or error-shaped config, not "identical".
+    return ArchDelta(
+        model_id="Qwen/Qwen3.8-27B",
+        prior_model_id="Qwen/Qwen3.6-27B",
+        changed_fields=[],
+        unchanged_count=0,
+        is_identical_arch=False,
+    )
+
+
+def test_worth_switch_zero_compared_fields_is_indeterminate():
+    ws = decide_worth_switch(_live(quants_live=True), _empty_delta())
+    assert ws.verdict != "switch"
+    assert "同构" not in ws.rationale
+
+
+def test_briefing_zero_compared_fields_never_claims_identical(tmp_path):
+    brief = build_brief(
+        load_default().resolve("qwen3.8-27b"),
+        _live(quants_live=True),
+        _empty_delta(),
+        family="qwen3",
+    )
+    assert "同构" not in procurement_summary(brief)
+    md = render_briefing(brief)
+    assert "完全一致" not in md
+    assert "1voblcs" not in md
+    path = write_briefing(brief, out_dir=tmp_path)
+    assert "完全一致" not in path.read_text(encoding="utf-8")

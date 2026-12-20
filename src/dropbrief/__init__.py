@@ -21,6 +21,7 @@ planned extensions (see the module-level stubs).
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -75,7 +76,7 @@ class FieldDelta(BaseModel):
     field: str
     old: object | None = None
     new: object | None = None
-    change: str = Field(description="added | removed | changed")
+    change: Literal["added", "removed", "changed"] = Field(description="added | removed | changed")
 
 
 class ArchDelta(BaseModel):
@@ -102,11 +103,13 @@ class WorthSwitch(BaseModel):
     (see `briefing.enterprise_worth_switch_model` — m3 stub).
     """
 
-    verdict: str = Field(description="switch | hold | skip")
+    verdict: Literal["switch", "hold", "skip"] = Field(description="switch | hold | skip")
     rationale: str = Field(default="")
     arch_changed: bool = False
     quant_available: bool = False
-    reconfig_cost: str = Field(default="unknown", description="low | medium | high | unknown")
+    reconfig_cost: Literal["low", "medium", "high", "unknown"] = Field(
+        default="unknown", description="low | medium | high | unknown"
+    )
 
 
 class DropBrief(BaseModel):
