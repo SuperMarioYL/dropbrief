@@ -199,3 +199,46 @@ def test_brief_probe_failure_keeps_snapshot_and_avoids_hold_verdict(tmp_path, mo
     assert "发布可能仍在进行中" not in out
     assert "Traceback" not in out
     assert existing.read_bytes() == before
+
+
+class _UnexpectedErrorFetcher:
+    """Stand-in that raises a programming error, not a fetch failure."""
+
+    def fetch_live_status(self, record):
+        raise RuntimeError("unexpected bug")
+
+    def fetch_config(self, record, config_path=None):
+        raise RuntimeError("unexpected bug")
+
+
+def test_unknown_model_error_has_no_stray_quotes():
+    result = runner.invoke(app, ["status", "not-a-model"])
+    assert result.exit_code == 2
+    out = _flat(result.output)
+    assert "error: unknown model" in out
+    assert 'error: "' not in out
+
+
+def test_diff_fetch_failure_is_clean_error(monkeypatch):
+    class _ConnectErrorFetcher:
+        def fetch_config(self, record, config_path=None):
+            raise httpx.ConnectError("simulated outage")
+
+    monkeypatch.setattr("dropbrief.cli.Fetcher", _ConnectErrorFetcher)
+    result = runner.invoke(app, ["diff", "qwen3.8-27b"])
+    out = _flat(result.output)
+    assert result.exit_code == 1
+    assert "抓取 config.json 失败" in out
+    assert "Traceback" not in out
+
+
+def test_diff_unexpected_error_is_not_swallowed(monkeypatch):
+    monkeypatch.setattr("dropbrief.cli.Fetcher", _UnexpectedErrorFetcher)
+    result = runner.invoke(app, ["diff", "qwen3.8-27b"])
+    assert isinstance(result.exception, RuntimeError)
+
+
+def test_brief_unexpected_error_is_not_swallowed(monkeypatch):
+    monkeypatch.setattr("dropbrief.cli.Fetcher", _UnexpectedErrorFetcher)
+    result = runner.invoke(app, ["brief", "qwen3.8-27b"])
+    assert isinstance(result.exception, RuntimeError)

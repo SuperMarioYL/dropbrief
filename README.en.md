@@ -9,17 +9,26 @@
 
 # dropbrief
 
-**Keep release facts and configuration changes together.**
+**One command per Chinese model drop: is it live, did the architecture change, which quant is usable, is it worth switching?**
 
-dropbrief combines registered repository status, quantization listings and selected configuration-field differences into a cached release brief.
+dropbrief combines registered repository status, quantization listings and selected configuration-field differences into a cached release brief. Air-gapped environments read the snapshot shipped inside the package with `--offline`, getting the same result with zero network egress.
 
 ## Why use it
 
-Before downloading a model update, operators need the available artifacts and configuration differences in one place. A saved brief also gives an offline environment a dated snapshot to inspect.
+Before downloading a model update, operators check available artifacts and configuration differences across reddit, HuggingFace and ModelScope. dropbrief gathers those inputs into one dated brief, and a saved brief gives an offline environment a snapshot to inspect.
 
 - **Consolidate inputs** — Release metadata and prior configuration share one brief.
 - **Inspect field changes** — Differences retain old and new values.
 - **Read saved snapshots** — Offline mode can consume a previously saved brief.
+
+## The four questions it answers
+
+| Question | Subcommand | Data source |
+| --- | --- | --- |
+| Is it live? | `dropbrief status` / `brief` | HF + ModelScope HTTP probes and file listing |
+| Did the architecture change? | `dropbrief diff` / `brief` | `config.json` field diff against the prior drop, excluding bookkeeping fields |
+| Which quant is usable? | `dropbrief status` / `brief` | Live probes of registered FP8 / GGUF repos |
+| Is it worth switching? | `dropbrief brief` | Heuristic over architecture change × quant availability × reconfig cost |
 
 ## Architecture
 
@@ -39,9 +48,15 @@ The registry resolves model aliases and prior versions. Fetch collects configure
 | `Config-field diff` | archdiff.py |
 | `Cached brief` | briefing.py |
 
-## Install and quickstart
+## Quickstart
 
-Build with the version declared in the repository manifest. Run the example from the repository root.
+Cold start works offline: run directly from the repository and read the Qwen3.8-27B snapshot shipped in the package, with zero egress.
+
+```bash
+uvx --from git+https://github.com/SuperMarioYL/dropbrief.git dropbrief brief --offline qwen3.8-27b
+```
+
+Or install from source (Python 3.12+, using uv) and run the example from the repository root:
 
 ```bash
 git clone https://github.com/SuperMarioYL/dropbrief.git
@@ -94,15 +109,34 @@ The existing recording is retained for context; the text example above documents
 The CLI exposes the following operations. Commands after the example use your own paths or identifiers.
 
 ```bash
-dropbrief families
-dropbrief brief --offline qwen3.8-27b
-# Network access is used by online status:
-dropbrief status <registered-alias>
+dropbrief status qwen3.8-27b                # online: live status + quant inventory (15-min cache)
+dropbrief diff qwen3.8-27b                  # online: config.json field diff
+dropbrief brief qwen3.8-27b --out ./briefs  # online: one-screen brief, writes dated Markdown
+dropbrief brief qwen3.8-27b --save-snapshot # also write the offline snapshot JSON
+dropbrief brief --offline qwen3.8-27b       # air-gap: read a saved snapshot
+dropbrief families                          # list registered families
 ```
 
 An offline brief names its source as an offline snapshot (no network egress) in its header line. `dropbrief diff` exits 1 for a drop with no registered prior version, matching `brief` for the same condition.
 
-When a configuration has no comparable fields (an empty or error-shaped config.json), diff and the brief report the architecture as indeterminate rather than identical; a config without a non-empty string model_type is treated as invalid. Transient probe failures (transport errors or HTTP 429/5xx/403) surface as a clean fetch error instead of being cached as not live, and they do not produce a hold verdict or overwrite an existing snapshot. Reordering a list-valued field is no longer reported as an architecture change, and snapshot and briefing writes are atomic so a failed write keeps the previous valid file.
+When a configuration has no comparable fields (an empty or error-shaped config.json), diff and the brief report the architecture as indeterminate rather than identical; a config without a non-empty string model_type is treated as invalid. Transient probe failures (transport errors or HTTP 403/408/429/5xx) surface as a clean fetch error instead of being cached as not live, and they do not produce a hold verdict or overwrite an existing snapshot. Reordering a list-valued field is no longer reported as an architecture change, and snapshot and briefing writes are atomic so a failed write keeps the previous valid file.
+
+## Air-gap offline mode
+
+Air-gapped environments have no outbound access. `dropbrief brief --offline <alias>` reads `~/.dropbrief/snapshots/<alias>/brief.json` (override with `DROPBRIEF_SNAPSHOT_DIR`), falls back to the `snapshots/` directory shipped in the package, and makes no network request.
+
+On a connected machine, `dropbrief brief <alias> --save-snapshot` writes the same DropBrief JSON to `~/.dropbrief/snapshots/<alias>/brief.json`; copy that directory to the air-gapped machine and read it with `--offline`.
+
+## Supported model families
+
+| Family | Vendor | Drops (alias) | Prior baseline |
+| --- | --- | --- | --- |
+| qwen3 | Alibaba | `qwen3.8-27b`, `qwen3.6-27b` | `qwen3.8-27b` → `qwen3.6-27b` |
+| glm4 | Zhipu AI | `glm-4.5`, `glm-4` | `glm-4.5` → `glm-4` |
+| deepseek | DeepSeek | `deepseek-v3`, `deepseek-v2.5` | `deepseek-v3` → `deepseek-v2.5` |
+| kimi | Moonshot AI | `kimi-k2` | — |
+
+Alias resolution is permissive: `qwen3.8-27b`, `Qwen3.8-27B` and `Qwen/Qwen3.8-27B` all resolve to the same record. Coverage is currently Qwen / GLM / DeepSeek / Kimi.
 
 ## Configuration
 
@@ -125,6 +159,15 @@ The following routes are implemented in the source. Choose the input that matche
 | HF / ModelScope HTTP | Configured metadata fetch |
 | Config JSON | Selected field comparison |
 | Offline snapshots | Saved DropBrief JSON |
+
+## Non-goals
+
+dropbrief is a pre-download decision brief only; it does not do post-download work:
+
+- It does not download or pull model weights, and does not run or benchmark the model itself
+- It does not diff coding-agent configuration or replay capability regressions
+- It does not cover non-CN models such as Llama / Mistral, and does not track custom-trained or fine-tuned models
+- It does not provide a web UI, multi-user auth/cloud sync, push notifications or a dashboard
 
 ## Limits and next steps
 

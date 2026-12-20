@@ -9,17 +9,26 @@
 
 # dropbrief
 
-**把发布信息与配置变化放在一起。**
+**每次国产模型 drop，一条命令看清上线没、架构改没、哪个量化能用、值不值得换。**
 
-dropbrief 将登记仓库状态、量化列表与选定配置字段差异组合成缓存发布简报。
+dropbrief 把登记仓库状态、量化列表与选定配置字段差异组合成一份缓存发布简报；信创气隙环境用 `--offline` 读取随包分发的快照，零网络出站得到同样的结果。
 
 ## 为什么需要它
 
-下载模型更新前，运维需要集中查看可用产物与配置差异。保存的简报也能为离线环境提供可检查的带时间快照。
+下载模型更新前，运维要在 reddit、HuggingFace、ModelScope 之间来回核对可用产物与配置差异。dropbrief 把这些输入集中到一份带时间戳的简报里，保存的简报也能为离线环境提供可检查的快照。
 
 - **集中输入** — 发布元数据与前版配置组合为简报。
 - **检查字段变化** — 差异保留旧值与新值。
 - **读取保存快照** — 离线模式可读取已有简报。
+
+## 它回答的四问
+
+| 问题 | 子命令 | 数据来源 |
+| --- | --- | --- |
+| 上线没 | `dropbrief status` / `brief` | HF + ModelScope HTTP 探测与文件清单 |
+| 架构改没 | `dropbrief diff` / `brief` | `config.json` 字段差分 vs 上一版，排除记录性字段 |
+| 哪个量化能用 | `dropbrief status` / `brief` | 注册表声明的 FP8 / GGUF 仓库在线探测 |
+| 值不值得换 | `dropbrief brief` | 架构变化 × 量化可用 × reconfig 成本的启发式 |
 
 ## 架构
 
@@ -39,9 +48,15 @@ dropbrief 将登记仓库状态、量化列表与选定配置字段差异组合�
 | `Config-field diff` | archdiff.py |
 | `Cached brief` | briefing.py |
 
-## 安装与快速上手
+## 快速开始
 
-使用仓库清单指定的运行时版本构建，并在仓库根目录运行示例。
+冷启动即离线：从仓库直接运行，读取随包分发的 Qwen3.8-27B 快照，零出站。
+
+```bash
+uvx --from git+https://github.com/SuperMarioYL/dropbrief.git dropbrief brief --offline qwen3.8-27b
+```
+
+或者从源码安装（Python 3.12+，使用 uv），并在仓库根目录运行示例：
 
 ```bash
 git clone https://github.com/SuperMarioYL/dropbrief.git
@@ -94,15 +109,34 @@ The production diff reports hidden_size changing from 128 to 256 while excluding
 CLI 提供以下操作。示例之外的命令需要替换成你的文件路径或标识。
 
 ```bash
-dropbrief families
-dropbrief brief --offline qwen3.8-27b
-# Network access is used by online status:
-dropbrief status <registered-alias>
+dropbrief status qwen3.8-27b              # 联网：上线状态 + 量化清单（15 分钟缓存）
+dropbrief diff qwen3.8-27b                # 联网：config.json 字段差分
+dropbrief brief qwen3.8-27b --out ./briefs  # 联网：一屏简报，写入带日期的 Markdown
+dropbrief brief qwen3.8-27b --save-snapshot # 同时写入离线快照 JSON
+dropbrief brief --offline qwen3.8-27b       # 气隙：读取已保存快照
+dropbrief families                          # 列出注册表家族
 ```
 
 离线简报在标题行把数据来源标注为“离线快照（无网络出站）”。`dropbrief diff` 在没有注册前一版本的 drop 上以退出码 1 结束，与 `brief` 的同类情形一致。
 
-配置没有可比较字段（空或错误形状的 config.json）时，diff 与简报会判定为无法确定架构是否变更，不会宣称架构完全一致；缺少非空字符串 model_type 的配置会被视为无效。上游探测的瞬时失败（传输错误或 HTTP 429/5xx/403 等）会以清晰的抓取错误返回，不会被缓存为“未上线”，也不会生成持有判定或覆盖已有快照。列表字段重排不再被报告为架构变更，快照与简报写入是原子的，写入失败时保留上一份有效文件。
+配置没有可比较字段（空或错误形状的 config.json）时，diff 与简报会判定为无法确定架构是否变更，不会宣称架构完全一致；缺少非空字符串 model_type 的配置会被视为无效。上游探测的瞬时失败（传输错误或 HTTP 403/408/429/5xx 等）会以清晰的抓取错误返回，不会被缓存为“未上线”，也不会生成持有判定或覆盖已有快照。列表字段重排不再被报告为架构变更，快照与简报写入是原子的，写入失败时保留上一份有效文件。
+
+## 气隙离线模式
+
+信创/政企气隙环境没有出站。`dropbrief brief --offline <alias>` 从 `~/.dropbrief/snapshots/<alias>/brief.json`（可用 `DROPBRIEF_SNAPSHOT_DIR` 覆盖）读取快照，找不到时回退到随包分发的 `snapshots/`，全程不发起网络请求。
+
+在联网机器上，`dropbrief brief <alias> --save-snapshot` 会把同一份 DropBrief JSON 写入 `~/.dropbrief/snapshots/<alias>/brief.json`；把该目录拷进气隙机器即可用 `--offline` 读取。
+
+## 支持的模型家族
+
+| 家族 | 厂商 | drop（alias） | 前一版本（arch 基线） |
+| --- | --- | --- | --- |
+| qwen3 | 阿里巴巴 | `qwen3.8-27b`、`qwen3.6-27b` | `qwen3.8-27b` → `qwen3.6-27b` |
+| glm4 | 智谱 AI | `glm-4.5`、`glm-4` | `glm-4.5` → `glm-4` |
+| deepseek | DeepSeek | `deepseek-v3`、`deepseek-v2.5` | `deepseek-v3` → `deepseek-v2.5` |
+| kimi | 月之暗面 | `kimi-k2` | — |
+
+别名解析宽松：`qwen3.8-27b`、`Qwen3.8-27B`、`Qwen/Qwen3.8-27B` 都指向同一条记录。当前覆盖 Qwen / GLM / DeepSeek / Kimi。
 
 ## 配置
 
@@ -125,6 +159,15 @@ docs/model-families.yaml 定义模型别名、源和 prior_alias。DROPBRIEF_CAC
 | HF / ModelScope HTTP | Configured metadata fetch |
 | Config JSON | Selected field comparison |
 | Offline snapshots | Saved DropBrief JSON |
+
+## 非目标
+
+dropbrief 只做下载前的决策简报，不做下载之后的活：
+
+- 不下载或拉取模型权重，不运行或 benchmark 模型本身
+- 不做 coding-agent 配置 diff，不做能力回归回放
+- 不覆盖 Llama / Mistral 等非 CN 模型，不追踪自训练或微调模型
+- 不做 Web UI、多用户/鉴权/云同步、实时推送或看板
 
 ## 限制与后续方向
 

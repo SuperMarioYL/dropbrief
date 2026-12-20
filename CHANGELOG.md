@@ -9,10 +9,12 @@
   when it has a non-empty string `model_type`, and zero compared fields are
   treated as indeterminate instead of identical (`src/dropbrief/fetch.py`,
   `src/dropbrief/archdiff.py`, `src/dropbrief/briefing.py`).
-- Transient upstream probe failures (transport errors, HTTP 429/5xx) are no
-  longer cached as "not live" and no longer drive a hold verdict or overwrite
-  a valid offline snapshot; they surface as a clean fetch error
-  (`src/dropbrief/fetch.py`, `src/dropbrief/cli.py`).
+- Transient upstream probe failures (transport errors, HTTP 403/408/429/5xx)
+  are no longer cached as "not live" and no longer drive a hold verdict or
+  overwrite a valid offline snapshot; they surface as a clean fetch error
+  (`src/dropbrief/fetch.py`, `src/dropbrief/cli.py`). `diff` and `brief` only
+  translate those fetch failures into the clean error line instead of
+  swallowing unrelated programming errors (`src/dropbrief/cli.py`).
 - Snapshot and briefing writes are atomic: a partial write leaves the
   previous valid file intact instead of truncating it
   (`src/dropbrief/snapshot.py`, `src/dropbrief/briefing.py`).

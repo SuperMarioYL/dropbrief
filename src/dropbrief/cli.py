@@ -10,9 +10,9 @@ Run ``dropbrief --help`` for the surface; each subcommand has its own help.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from pathlib import Path
 
+import httpx
 import typer
 from rich.console import Console
 from rich.table import Table
@@ -59,7 +59,9 @@ def _resolve(name: str) -> reg.ModelRecord:
     try:
         return reg.load_default().resolve(name)
     except KeyError as exc:
-        console.print(f"[red]error:[/red] {exc}")
+        # KeyError wraps its message in extra quotes when stringified.
+        detail = exc.args[0] if exc.args else str(exc)
+        console.print(f"[red]error:[/red] {detail}")
         raise typer.Exit(code=2) from exc
 
 
@@ -118,7 +120,7 @@ def diff(model: str) -> None:
     try:
         cur_cfg = fetcher.fetch_config(record)
         prior_cfg = fetcher.fetch_config(prior)
-    except Exception as exc:  # noqa: BLE001 — surface any fetch failure cleanly
+    except (ProbeError, httpx.HTTPError, ValueError) as exc:
         console.print(f"[red]抓取 config.json 失败：[/red] {exc}")
         console.print("[dim]提示：离线环境可用 `dropbrief brief --offline` 读取已打包快照。[/dim]")
         raise typer.Exit(code=1) from exc
@@ -174,7 +176,7 @@ def brief(
             live = fetcher.fetch_live_status(record)
             cur_cfg = fetcher.fetch_config(record)
             prior_cfg = fetcher.fetch_config(prior)
-        except Exception as exc:  # noqa: BLE001
+        except (ProbeError, httpx.HTTPError, ValueError) as exc:
             console.print(f"[red]在线抓取失败：[/red] {exc}")
             console.print(
                 f"[dim]提示：离线可用 `dropbrief brief --offline {record.alias}`。[/dim]"
