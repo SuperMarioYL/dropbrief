@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "source_revision": "53fa141b8c96f09dc73509c6808751bafaeb6bcd",
+  "source_revision": "e5b26b65ee7b01ae68b44a3bca114cd26e7d3ae2",
   "scope": "The production diff reports hidden_size changing from 128 to 256 while excluding _name_or_path.",
   "steps": [
     {
