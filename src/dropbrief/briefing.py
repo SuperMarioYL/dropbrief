@@ -17,20 +17,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import ArchDelta, DropBrief, LiveStatus, WorthSwitch
+from .archdiff import has_compared_fields
 from .registry import ModelRecord
 from .snapshot import atomic_write_text
 
 # A flat model id like "Qwen/Qwen3.8-27B" -> a filesystem-safe briefing stem.
 _BRIEFING_NAME = "dropbrief-{stem}-{date}.md"
-
-
-def _has_compared_fields(arch: ArchDelta) -> bool:
-    """Whether the delta compared any config field at all.
-
-    Zero compared fields means the configs were empty or error-shaped; that is
-    indeterminate, not "identical architecture".
-    """
-    return bool(arch.changed_fields) or arch.unchanged_count > 0
 
 
 def decide_worth_switch(live: LiveStatus, arch: ArchDelta) -> WorthSwitch:
@@ -44,7 +36,7 @@ def decide_worth_switch(live: LiveStatus, arch: ArchDelta) -> WorthSwitch:
     """
     quants = [q for q in live.quant_inventory if q.live]
     quant_available = bool(quants)
-    if not _has_compared_fields(arch):
+    if not has_compared_fields(arch):
         return WorthSwitch(
             verdict="hold",
             rationale=(
@@ -106,7 +98,7 @@ def build_brief(
 def procurement_summary(brief: DropBrief) -> str:
     """One-line 信创 procurement-grade summary for a purchase memo."""
     ws = brief.worth_switch
-    if not _has_compared_fields(brief.arch_delta):
+    if not has_compared_fields(brief.arch_delta):
         arch_clause = (
             f"架构无法判定（配置无可比较字段，对照 {brief.arch_delta.prior_model_id}）"
         )
@@ -167,7 +159,7 @@ def render_briefing(brief: DropBrief, *, offline: bool = False) -> str:
     from .archdiff import reproduce_reddit_finding
     from .archdiff import summarize as _summarize
 
-    if not _has_compared_fields(arch):
+    if not has_compared_fields(arch):
         lines.append(
             f"{arch.model_id} 相对 {arch.prior_model_id} 的配置没有可比较字段，"
             "无法判定架构是否变更。"

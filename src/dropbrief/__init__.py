@@ -91,7 +91,10 @@ class ArchDelta(BaseModel):
     prior_model_id: str
     changed_fields: list[FieldDelta] = Field(default_factory=list)
     unchanged_count: int = Field(default=0, description="config fields compared and identical")
-    is_identical_arch: bool = Field(default=False, description="0 changed fields → gains come from training, not arch")
+    is_identical_arch: bool = Field(
+        default=False,
+        description="all compared fields identical; zero compared fields is indeterminate",
+    )
     computed_at: datetime = Field(default_factory=_utcnow)
 
 

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import httpx
+import pytest
 from typer.testing import CliRunner
 
 import dropbrief.snapshot as snap
 from dropbrief import LiveStatus, RepoStatus
 from dropbrief.cli import app
+from dropbrief.fetch import Cache, Fetcher, ProbeError
 from dropbrief.snapshot import load_snapshot
 
 runner = CliRunner()
@@ -31,6 +34,16 @@ class _StubFetcher:
 
     def fetch_config(self, record, config_path=None):
         return {"model_type": "qwen3", "hidden_size": 5120}
+
+
+class _FailingFetcher:
+    """Stand-in whose probes always fail transiently."""
+
+    def fetch_live_status(self, record):
+        raise ProbeError("simulated outage")
+
+    def fetch_config(self, record, config_path=None):
+        raise ProbeError("simulated outage")
 
 
 def _flat(text: str) -> str:
@@ -140,3 +153,49 @@ def test_brief_offline_labels_the_snapshot(tmp_path, monkeypatch):
     assert "离线快照" in _flat(result.output)
     assert "实时抓取" not in _flat(result.output)
     assert "命中 15min 缓存" not in _flat(result.output)
+
+
+@pytest.mark.parametrize("failure", ["connect_error", "timeout", "503", "429", "403"])
+def test_status_degraded_probe_is_clean_error(tmp_path, monkeypatch, failure):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if failure == "connect_error":
+            raise httpx.ConnectError("simulated outage", request=request)
+        if failure == "timeout":
+            raise httpx.ConnectTimeout("simulated connect timeout", request=request)
+        return httpx.Response(int(failure), text="upstream failure")
+
+    client = httpx.Client(transport=httpx.MockTransport(handler), headers={"User-Agent": "test"})
+    cache = Cache(tmp_path / "cache")
+    fetcher = Fetcher(client=client, cache=cache)
+    monkeypatch.setattr("dropbrief.cli.Fetcher", lambda: fetcher)
+
+    result = runner.invoke(app, ["status", "qwen3.8-27b"])
+    out = _flat(result.output)
+    assert result.exit_code == 1
+    assert "error:" in out
+    assert "在线抓取失败" in out
+    assert "Traceback" not in out
+    assert "not found / pulled" not in out
+    assert "✗ 503" not in out and "✗ 429" not in out and "✗ down" not in out
+    assert cache.get("live:Qwen/Qwen3.8-27B") is None
+
+
+def test_brief_probe_failure_keeps_snapshot_and_avoids_hold_verdict(tmp_path, monkeypatch):
+    monkeypatch.setattr(snap, "DEFAULT_SNAPSHOT_DIR", tmp_path / "snapshots")
+    snap_dir = tmp_path / "snapshots" / "qwen3.8-27b"
+    snap_dir.mkdir(parents=True)
+    existing = snap_dir / "brief.json"
+    existing.write_text("previous valid snapshot", encoding="utf-8")
+    before = existing.read_bytes()
+    monkeypatch.setattr("dropbrief.cli.Fetcher", _FailingFetcher)
+
+    result = runner.invoke(
+        app,
+        ["brief", "qwen3.8-27b", "--save-snapshot", "--out", str(tmp_path / "md")],
+    )
+    out = _flat(result.output)
+    assert result.exit_code == 1
+    assert "在线抓取失败" in out
+    assert "发布可能仍在进行中" not in out
+    assert "Traceback" not in out
+    assert existing.read_bytes() == before

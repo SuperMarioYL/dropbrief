@@ -262,3 +262,18 @@ def test_briefing_zero_compared_fields_never_claims_identical(tmp_path):
     assert "1voblcs" not in md
     path = write_briefing(brief, out_dir=tmp_path)
     assert "完全一致" not in path.read_text(encoding="utf-8")
+
+
+def test_worth_switch_list_reordering_is_identical_hold():
+    from dropbrief.archdiff import compute_arch_delta
+
+    delta = compute_arch_delta(
+        {"architectures": ["B", "A"], "x": 1},
+        {"architectures": ["A", "B"], "x": 1},
+        "Qwen/Qwen3.8-27B",
+        "Qwen/Qwen3.6-27B",
+    )
+    ws = decide_worth_switch(_live(quants_live=True), delta)
+    assert ws.verdict == "hold"
+    assert ws.arch_changed is False
+    assert ws.reconfig_cost == "low"

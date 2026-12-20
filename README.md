@@ -102,6 +102,8 @@ dropbrief status <registered-alias>
 
 离线简报在标题行把数据来源标注为“离线快照（无网络出站）”。`dropbrief diff` 在没有注册前一版本的 drop 上以退出码 1 结束，与 `brief` 的同类情形一致。
 
+配置没有可比较字段（空或错误形状的 config.json）时，diff 与简报会判定为无法确定架构是否变更，不会宣称架构完全一致；缺少非空字符串 model_type 的配置会被视为无效。上游探测的瞬时失败（传输错误或 HTTP 429/5xx/403 等）会以清晰的抓取错误返回，不会被缓存为“未上线”，也不会生成持有判定或覆盖已有快照。列表字段重排不再被报告为架构变更，快照与简报写入是原子的，写入失败时保留上一份有效文件。
+
 ## 配置
 
 docs/model-families.yaml 定义模型别名、源和 prior_alias。DROPBRIEF_CACHE_DIR 指定缓存，DROPBRIEF_SNAPSHOT_DIR 指定保存快照。离线快照随包分发，任意安装方式均可运行离线简报。

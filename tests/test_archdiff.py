@@ -84,3 +84,36 @@ def test_reproduce_reddit_finding_silent_on_changed_arch():
 def test_reproduce_reddit_finding_silent_on_unregistered_model():
     delta = compute_arch_delta({"a": 1}, {"a": 1}, "Some/Unknown-Drop", "Some/Prior")
     assert reproduce_reddit_finding(delta) is None
+
+
+def test_zero_compared_fields_is_indeterminate_not_identical():
+    delta = _delta({}, {})
+    assert delta.is_identical_arch is False
+    assert delta.changed_fields == []
+    assert delta.unchanged_count == 0
+    summary = summarize(delta)
+    for forbidden in ("完全一致", "0 个配置字段逐一相同", "能力增益来自训练"):
+        assert forbidden not in summary
+    assert "无法判定" in summary
+    assert reproduce_reddit_finding(delta) is None
+
+
+def test_list_reordering_is_not_an_arch_change():
+    delta = _delta({"architectures": ["B", "A"], "x": 1}, {"architectures": ["A", "B"], "x": 1})
+    assert delta.is_identical_arch is True
+    assert delta.changed_fields == []
+    assert "完全一致" in summarize(delta)
+    citation = reproduce_reddit_finding(delta)
+    assert citation is not None and "1voblcs" in citation
+
+
+def test_list_content_and_duplicates_still_reported_as_changed():
+    subset = _delta({"architectures": ["A", "B"]}, {"architectures": ["A"]})
+    assert subset.is_identical_arch is False
+    assert [f.field for f in subset.changed_fields] == ["architectures"]
+
+    duplicates = _delta(
+        {"architectures": ["A", "A", "B"]}, {"architectures": ["A", "B", "B"]}
+    )
+    assert duplicates.is_identical_arch is False
+    assert [f.field for f in duplicates.changed_fields] == ["architectures"]

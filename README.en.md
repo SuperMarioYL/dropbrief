@@ -102,6 +102,8 @@ dropbrief status <registered-alias>
 
 An offline brief names its source as an offline snapshot (no network egress) in its header line. `dropbrief diff` exits 1 for a drop with no registered prior version, matching `brief` for the same condition.
 
+When a configuration has no comparable fields (an empty or error-shaped config.json), diff and the brief report the architecture as indeterminate rather than identical; a config without a non-empty string model_type is treated as invalid. Transient probe failures (transport errors or HTTP 429/5xx/403) surface as a clean fetch error instead of being cached as not live, and they do not produce a hold verdict or overwrite an existing snapshot. Reordering a list-valued field is no longer reported as an architecture change, and snapshot and briefing writes are atomic so a failed write keeps the previous valid file.
+
 ## Configuration
 
 docs/model-families.yaml owns registered model aliases, sources and prior_alias. DROPBRIEF_CACHE_DIR selects the cache; DROPBRIEF_SNAPSHOT_DIR selects saved snapshots. Offline snapshots ship inside the package, so `dropbrief brief --offline` works from any install.

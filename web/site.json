@@ -72,14 +72,14 @@
       "zh": "运行完整示例"
     },
     "note": {
-      "en": "Compare two complete synthetic configurations with a changed hidden_size and a renamed bookkeeping field.",
-      "zh": "比较两份完整合成配置，其中 hidden_size 变化，记录性名称字段也被修改。"
+      "en": "The production diff reports hidden_size changing from 128 to 256 while excluding _name_or_path.",
+      "zh": "生产字段 diff 报告 hidden_size 从 128 变为 256，同时排除 _name_or_path。"
     },
     "source": "https://github.com/SuperMarioYL/dropbrief/blob/main/docs/demo-results.json",
     "steps": [
       {
         "label": "Recorded run",
-        "body": "Compare two explicit synthetic model configurations with the production field-diff engine; no live release status, deployment compatibility or migration recommendation.",
+        "body": "The production diff reports hidden_size changing from 128 to 256 while excluding _name_or_path.",
         "command": ".venv/bin/python examples/presentation-demo.py",
         "output": "{\n  \"identical_compared_fields\": false,\n  \"unchanged_fields\": 2,\n  \"changes\": [\n    {\n      \"field\": \"hidden_size\",\n      \"old\": 128,\n      \"new\": 256,\n      \"change\": \"changed\"\n    }\n  ]\n}",
         "image": "/assets/presentation/demo-0-light.svg",

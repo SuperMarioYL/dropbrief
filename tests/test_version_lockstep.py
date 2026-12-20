@@ -41,6 +41,36 @@ def test_site_json_content_version():
     assert site["meta"]["content_version"] == EXPECTED
 
 
+def test_demo_caption_is_consistent_across_release_surfaces():
+    caption = (
+        "The production diff reports hidden_size changing from 128 to 256 "
+        "while excluding _name_or_path."
+    )
+    demo = json.loads((REPO_ROOT / "docs" / "demo-results.json").read_text(encoding="utf-8"))
+    site = json.loads((REPO_ROOT / "web" / "site.json").read_text(encoding="utf-8"))
+    presentation = json.loads(
+        (REPO_ROOT / "docs" / "presentation.json").read_text(encoding="utf-8")
+    )
+    assert demo["scope"] == caption
+    assert demo["steps"][0]["body"] == caption
+    assert site["demo"]["note"]["en"] == caption
+    assert site["demo"]["steps"][0]["body"] == caption
+    assert presentation["process"]["result"] == caption
+    assert caption in (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert caption in (REPO_ROOT / "README.en.md").read_text(encoding="utf-8")
+    for name in ("demo-0-light.svg", "demo-0-dark.svg"):
+        for folder in ("assets/presentation", "web/assets/presentation"):
+            svg = (REPO_ROOT / folder / name).read_text(encoding="utf-8")
+            assert caption in svg
+
+
+def test_demo_source_revision_is_recorded():
+    demo = json.loads((REPO_ROOT / "docs" / "demo-results.json").read_text(encoding="utf-8"))
+    revision = demo["source_revision"]
+    assert len(revision) == 40
+    assert all(ch in "0123456789abcdef" for ch in revision)
+
+
 def test_changelog_has_recent_sections():
     text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     assert "[0.2.0]" in text

@@ -21,7 +21,7 @@ from . import registry as reg
 from . import snapshot as snap
 from .archdiff import compute_arch_delta, reproduce_reddit_finding, summarize
 from .briefing import build_brief, render_briefing, write_briefing
-from .fetch import Fetcher
+from .fetch import Fetcher, ProbeError
 from .snapshot import load_snapshot
 
 app = typer.Typer(
@@ -67,7 +67,11 @@ def _resolve(name: str) -> reg.ModelRecord:
 def status(model: str) -> None:
     record = _resolve(model)
     fetcher = Fetcher()
-    live = fetcher.fetch_live_status(record)
+    try:
+        live = fetcher.fetch_live_status(record)
+    except ProbeError as exc:
+        console.print(f"[red]error:[/red] 在线抓取失败：{exc}")
+        raise typer.Exit(code=1) from exc
     table = Table(title=f"dropbrief status — {record.model_id}", show_lines=False)
     table.add_column("镜像源", style="cyan")
     table.add_column("仓库", style="white")

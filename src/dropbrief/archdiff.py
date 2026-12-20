@@ -35,6 +35,19 @@ _NOISE_KEYS: frozenset[str] = frozenset(
 )
 
 
+def _canonicalize(value: Any) -> Any:
+    """Order-insensitive canonical form for list-valued config fields.
+
+    Sorting by a stable repr keeps duplicates (a multiset comparison) while
+    making a pure reordering compare equal.
+    """
+    if isinstance(value, dict):
+        return {k: _canonicalize(value[k]) for k in sorted(value)}
+    if isinstance(value, list):
+        return sorted((_canonicalize(item) for item in value), key=repr)
+    return value
+
+
 def flatten(obj: Any, prefix: str = "") -> dict[str, Any]:
     """Flatten a nested config into dotted-path -> value pairs.
 
@@ -51,10 +64,19 @@ def flatten(obj: Any, prefix: str = "") -> dict[str, Any]:
             if isinstance(v, dict):
                 out.update(flatten(v, path))
             else:
-                out[path] = v
+                out[path] = _canonicalize(v)
     else:
-        out[prefix or "<root>"] = obj
+        out[prefix or "<root>"] = _canonicalize(obj)
     return out
+
+
+def has_compared_fields(delta: ArchDelta) -> bool:
+    """Whether the delta compared any config field at all.
+
+    Zero compared fields means the configs were empty or error-shaped; that
+    is indeterminate, not "identical architecture".
+    """
+    return bool(delta.changed_fields) or delta.unchanged_count > 0
 
 
 def compute_arch_delta(
@@ -67,8 +89,9 @@ def compute_arch_delta(
     """Compute the structural config.json diff between two drops.
 
     Returns an :class:`ArchDelta` with ``changed_fields`` (added / removed /
-    changed) and ``is_identical_arch`` True iff no field changed — the
-    "gains come from training, not architecture" verdict.
+    changed) and ``is_identical_arch`` True iff at least one field was
+    compared and no field changed — the "gains come from training, not
+    architecture" verdict. Zero compared fields is indeterminate.
     """
     cur_flat = flatten(current)
     prior_flat = flatten(prior)
@@ -93,13 +116,18 @@ def compute_arch_delta(
         prior_model_id=prior_model_id,
         changed_fields=fields,
         unchanged_count=unchanged,
-        is_identical_arch=not fields,
+        is_identical_arch=not fields and unchanged > 0,
         computed_at=computed_at or datetime.now(timezone.utc),
     )
 
 
 def summarize(delta: ArchDelta) -> str:
     """One-paragraph human summary of the arch-delta (for the briefing)."""
+    if not has_compared_fields(delta):
+        return (
+            f"{delta.model_id} 相对 {delta.prior_model_id} 的配置没有可比较字段，"
+            "无法判定架构是否变更。"
+        )
     if delta.is_identical_arch:
         return (
             f"{delta.model_id} 的架构与 {delta.prior_model_id} 完全一致 "
@@ -143,7 +171,7 @@ def reproduce_reddit_finding(delta: ArchDelta) -> str | None:
     for that drop; None otherwise (changed arch, unknown drop, or no
     registered finding — silence is the honest answer in all three).
     """
-    if not delta.is_identical_arch:
+    if not delta.is_identical_arch or not has_compared_fields(delta):
         return None
     from . import registry as reg
 
@@ -157,4 +185,10 @@ def reproduce_reddit_finding(delta: ArchDelta) -> str | None:
     return f"reddit 同构佐证：{corroboration.title} — {corroboration.url}"
 
 
-__all__ = ["flatten", "compute_arch_delta", "summarize", "reproduce_reddit_finding"]
+__all__ = [
+    "flatten",
+    "has_compared_fields",
+    "compute_arch_delta",
+    "summarize",
+    "reproduce_reddit_finding",
+]
