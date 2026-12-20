@@ -11,28 +11,29 @@
   "meta": {
     "visual_style": "neon-particle",
     "demo_source": "docs/demo-results.json",
-    "content_version": "0.5.0"
+    "content_version": "0.5.0",
+    "source_version": "v0.5.0"
   },
   "hero": {
     "headline": {
-      "en": "Keep release facts and configuration changes together.",
-      "zh": "把发布信息与配置变化放在一起。"
+      "en": "One command per Chinese model drop:\nis it live, did the architecture change, which quant is usable, is it worth switching?",
+      "zh": "每次国产模型 drop，一条命令看清：\n上线没、架构改没、哪个量化能用、值不值得换。"
     },
     "sub": {
-      "en": "dropbrief combines registered repository status, quantization listings and selected configuration-field differences into a cached release brief.",
-      "zh": "dropbrief 将登记仓库状态、量化列表与选定配置字段差异组合成缓存发布简报。"
+      "en": "dropbrief combines registered repository status, quantization listings and selected configuration-field differences into a cached release brief. Air-gapped environments read the snapshot shipped inside the package with --offline, getting the same result with zero network egress.",
+      "zh": "dropbrief 把登记仓库状态、量化列表与选定配置字段差异组合成一份缓存发布简报；信创气隙环境用 --offline 读取随包分发的快照，零网络出站得到同样的结果。"
     },
     "href": "#quickstart"
   },
   "advantages": [
     {
       "title": {
-        "en": "Consolidate inputs",
-        "zh": "集中输入"
+        "en": "Answer four drop questions",
+        "zh": "回答四个 drop 问题"
       },
       "body": {
-        "en": "Release metadata and prior configuration share one brief.",
-        "zh": "发布元数据与前版配置组合为简报。"
+        "en": "status, diff and brief combine registered repository status, quantization listings and selected configuration-field differences, then add a rule-based switch hint.",
+        "zh": "status、diff 与 brief 组合登记仓库状态、量化列表和选定配置字段差异，再给出规则式切换提示。"
       }
     },
     {
@@ -41,8 +42,8 @@
         "zh": "检查字段变化"
       },
       "body": {
-        "en": "Differences retain old and new values.",
-        "zh": "差异保留旧值与新值。"
+        "en": "config.json differences against the prior drop retain old and new values and exclude bookkeeping fields.",
+        "zh": "config.json 相对上一版的差异保留旧值与新值，并排除记录性字段。"
       }
     },
     {
@@ -51,8 +52,8 @@
         "zh": "读取保存快照"
       },
       "body": {
-        "en": "Offline mode reads a saved brief and labels it as an offline snapshot, not a live fetch.",
-        "zh": "离线模式读取已有简报，并在标题行标明数据来源为离线快照。"
+        "en": "Offline mode reads a saved brief from ~/.dropbrief/snapshots or the packaged snapshots, makes no network request, and labels the source as an offline snapshot.",
+        "zh": "离线模式从 ~/.dropbrief/snapshots 或随包快照读取已保存简报，不发起网络请求，并在标题行标明数据来源为离线快照。"
       }
     },
     {
@@ -61,8 +62,8 @@
         "zh": "保存离线快照"
       },
       "body": {
-        "en": "dropbrief brief --save-snapshot writes the JSON the offline mode reads.",
-        "zh": "dropbrief brief --save-snapshot 写入离线模式读取的快照 JSON。"
+        "en": "dropbrief brief <alias> --save-snapshot writes the same DropBrief JSON to ~/.dropbrief/snapshots/<alias>/brief.json for copying to an air-gapped machine.",
+        "zh": "dropbrief brief <alias> --save-snapshot 把同一份 DropBrief JSON 写入 ~/.dropbrief/snapshots/<alias>/brief.json，可拷贝到气隙机器。"
       }
     }
   ],
@@ -93,10 +94,17 @@
       "zh": "本地上手"
     },
     "body": {
-      "en": "Compare two complete synthetic configurations with a changed hidden_size and a renamed bookkeeping field.",
-      "zh": "比较两份完整合成配置，其中 hidden_size 变化，记录性名称字段也被修改。"
+      "en": "Cold start works offline: run directly from the repository and read the Qwen3.8-27B snapshot shipped in the package, with zero egress. Or install from source and run the included example.",
+      "zh": "冷启动即离线：从仓库直接运行，读取随包分发的 Qwen3.8-27B 快照，零出站。或者从源码安装并运行随仓示例。"
     },
     "steps": [
+      {
+        "title": {
+          "en": "Cold start offline",
+          "zh": "离线冷启动"
+        },
+        "code": "uvx --from git+https://github.com/SuperMarioYL/dropbrief.git dropbrief brief --offline qwen3.8-27b"
+      },
       {
         "title": {
           "en": "Install from source",
@@ -125,12 +133,20 @@
     {
       "en": "The switch hint is a simple heuristic, not a deployment recommendation. Snapshots describe their recorded time, not current availability.",
       "zh": "切换提示是简单启发式，不是部署建议；快照反映记录时刻，不代表当前可用性。"
+    },
+    {
+      "en": "More reliable deployment guidance requires workload benchmarks and target-hardware evidence beyond metadata.",
+      "zh": "更可靠的部署指导需要元数据之外的负载基准与目标硬件证据。"
     }
   ],
   "scene": {
     "kind": "neon-graph",
     "fallback": "/assets/presentation/scene-dark.svg",
-    "fallbackLight": "/assets/presentation/scene-light.svg"
+    "fallbackLight": "/assets/presentation/scene-light.svg",
+    "caption": {
+      "en": "Illustrative view of the registry, fetch cache and configuration-field diff. Exact numbers come from the recorded example below.",
+      "zh": "登记表、抓取缓存与配置字段差异的示意图；准确数字见下方实际运行示例。"
+    }
   },
   "story": {
     "intro": {
@@ -139,8 +155,8 @@
         "zh": "从实际任务出发"
       },
       "body": {
-        "en": "Before downloading a model update, operators need the available artifacts and configuration differences in one place. A saved brief also gives an offline environment a dated snapshot to inspect.",
-        "zh": "下载模型更新前，运维需要集中查看可用产物与配置差异。保存的简报也能为离线环境提供可检查的带时间快照。"
+        "en": "Before downloading a model update, operators check available artifacts and configuration differences across reddit, HuggingFace and ModelScope. dropbrief gathers those inputs into one dated brief, and a saved brief gives an offline environment a snapshot to inspect.",
+        "zh": "下载模型更新前，运维要在 reddit、HuggingFace、ModelScope 之间来回核对可用产物与配置差异。dropbrief 把这些输入集中到一份带时间戳的简报里，保存的简报也能为离线环境提供可检查的快照。"
       }
     },
     "sections": [
@@ -150,8 +166,8 @@
           "zh": "处理过程"
         },
         "body": {
-          "en": "The registry resolves model aliases and prior versions. Fetch collects configured HTTP metadata into a cache; archdiff compares flattened selected fields. Briefing combines those records with a rule-based switch hint, while snapshot loads saved briefs without a live fetch.",
-          "zh": "登记表解析模型别名和前一版本；fetch 将配置 HTTP 元数据存入缓存；archdiff 比较展开后的选定字段；briefing 组合记录与规则式切换提示，snapshot 可不联网读取保存简报。"
+          "en": "The example loads an explicit old and new configuration, selects the compared fields while ignoring documented bookkeeping keys, and reports hidden_size changing from 128 to 256.",
+          "zh": "示例加载显式的旧、新两份配置，选出参与比较的字段并忽略文档声明的记录性字段，报告 hidden_size 从 128 变为 256。"
         },
         "image": {
           "light": "/assets/presentation/process-light.svg",
@@ -218,8 +234,38 @@
           "zh": "配置"
         },
         "body": {
-          "en": "docs/model-families.yaml owns registered model aliases, sources and prior_alias. DROPBRIEF_CACHE_DIR selects the cache; DROPBRIEF_SNAPSHOT_DIR selects saved snapshots. Offline snapshots ship inside the package, so `dropbrief brief --offline` works from any install.",
+          "en": "docs/model-families.yaml owns registered model aliases, sources and prior_alias. DROPBRIEF_CACHE_DIR selects the cache; DROPBRIEF_SNAPSHOT_DIR selects saved snapshots. Offline snapshots ship inside the package, so dropbrief brief --offline works from any install.",
           "zh": "docs/model-families.yaml 定义模型别名、源和 prior_alias。DROPBRIEF_CACHE_DIR 指定缓存，DROPBRIEF_SNAPSHOT_DIR 指定保存快照。离线快照随包分发，任意安装方式均可运行离线简报。"
+        }
+      },
+      {
+        "title": {
+          "en": "Supported model families",
+          "zh": "支持的模型家族"
+        },
+        "body": {
+          "en": "Coverage is currently Qwen / GLM / DeepSeek / Kimi. Alias resolution is permissive: qwen3.8-27b, Qwen3.8-27B and Qwen/Qwen3.8-27B all resolve to the same record; each family declares a prior baseline where one exists.",
+          "zh": "当前覆盖 Qwen / GLM / DeepSeek / Kimi。别名解析宽松：qwen3.8-27b、Qwen3.8-27B、Qwen/Qwen3.8-27B 都指向同一条记录；有前一版本的家族会声明 arch 基线。"
+        }
+      },
+      {
+        "title": {
+          "en": "Air-gap offline mode",
+          "zh": "气隙离线模式"
+        },
+        "body": {
+          "en": "Air-gapped environments have no outbound access. dropbrief brief --offline <alias> reads ~/.dropbrief/snapshots/<alias>/brief.json (override with DROPBRIEF_SNAPSHOT_DIR), falls back to the snapshots/ directory shipped in the package, and makes no network request. On a connected machine, dropbrief brief <alias> --save-snapshot writes the same DropBrief JSON to ~/.dropbrief/snapshots/<alias>/brief.json; copy that directory to the air-gapped machine and read it with --offline.",
+          "zh": "信创/政企气隙环境没有出站。dropbrief brief --offline <alias> 从 ~/.dropbrief/snapshots/<alias>/brief.json（可用 DROPBRIEF_SNAPSHOT_DIR 覆盖）读取快照，找不到时回退到随包分发的 snapshots/，全程不发起网络请求。在联网机器上，dropbrief brief <alias> --save-snapshot 会把同一份 DropBrief JSON 写入 ~/.dropbrief/snapshots/<alias>/brief.json；把该目录拷进气隙机器即可用 --offline 读取。"
+        }
+      },
+      {
+        "title": {
+          "en": "Behavior boundaries",
+          "zh": "行为边界"
+        },
+        "body": {
+          "en": "When a configuration has no comparable fields (an empty or error-shaped config.json), diff and the brief report the architecture as indeterminate rather than identical; a config without a non-empty string model_type is treated as invalid. Transient probe failures (transport errors or HTTP 403/408/429/5xx) surface as a clean fetch error instead of being cached as not live, and they do not produce a hold verdict or overwrite an existing snapshot. Reordering a list-valued field is no longer reported as an architecture change, and snapshot and briefing writes are atomic so a failed write keeps the previous valid file.",
+          "zh": "配置没有可比较字段（空或错误形状的 config.json）时，diff 与简报会判定为无法确定架构是否变更，不会宣称架构完全一致；缺少非空字符串 model_type 的配置会被视为无效。上游探测的瞬时失败（传输错误或 HTTP 403/408/429/5xx 等）会以清晰的抓取错误返回，不会被缓存为“未上线”，也不会生成持有判定或覆盖已有快照。列表字段重排不再被报告为架构变更，快照与简报写入是原子的，写入失败时保留上一份有效文件。"
         }
       },
       {
@@ -228,10 +274,20 @@
           "zh": "进一步使用"
         },
         "body": {
-          "en": "The CLI exposes the following operations. Commands after the example use your own paths or identifiers.",
-          "zh": "CLI 提供以下操作。示例之外的命令需要替换成你的文件路径或标识。"
+          "en": "The CLI exposes the following operations. Commands after the example use your own paths or identifiers. An offline brief names its source as an offline snapshot (no network egress) in its header line. dropbrief diff exits 1 for a drop with no registered prior version, matching brief for the same condition.",
+          "zh": "CLI 提供以下操作。示例之外的命令需要替换成你的文件路径或标识。离线简报在标题行把数据来源标注为“离线快照（无网络出站）”。dropbrief diff 在没有注册前一版本的 drop 上以退出码 1 结束，与 brief 的同类情形一致。"
         },
-        "code": "dropbrief families\ndropbrief brief --offline qwen3.8-27b\n# Network access is used by online status:\ndropbrief status <registered-alias>"
+        "code": "dropbrief status qwen3.8-27b                # online: live status + quant inventory (15-min cache)\ndropbrief diff qwen3.8-27b                  # online: config.json field diff\ndropbrief brief qwen3.8-27b --out ./briefs  # online: one-screen brief, writes dated Markdown\ndropbrief brief qwen3.8-27b --save-snapshot # also write the offline snapshot JSON\ndropbrief brief --offline qwen3.8-27b       # air-gap: read a saved snapshot\ndropbrief families                          # list registered families"
+      },
+      {
+        "title": {
+          "en": "Non-goals",
+          "zh": "非目标"
+        },
+        "body": {
+          "en": "dropbrief is a pre-download decision brief only; it does not download or pull model weights, run or benchmark the model, diff coding-agent configuration, replay capability regressions, cover non-CN models such as Llama / Mistral, track custom-trained or fine-tuned models, or provide a web UI, multi-user auth, cloud sync, push notifications or a dashboard.",
+          "zh": "dropbrief 只做下载前的决策简报，不做下载之后的活：不下载或拉取模型权重，不运行或 benchmark 模型本身；不做 coding-agent 配置 diff，不做能力回归回放；不覆盖 Llama / Mistral 等非 CN 模型，不追踪自训练或微调模型；不做 Web UI、多用户/鉴权/云同步、实时推送或看板。"
+        }
       }
     ]
   }
