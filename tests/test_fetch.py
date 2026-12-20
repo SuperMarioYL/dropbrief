@@ -56,6 +56,11 @@ def _fetcher(tmp_path: Path) -> Fetcher:
     return Fetcher(client=_client(), cache=Cache(tmp_path / "cache"))
 
 
+def _fetcher_with(tmp_path: Path, handler) -> Fetcher:  # type: ignore[no-untyped-def]
+    client = httpx.Client(transport=httpx.MockTransport(handler), headers={"User-Agent": "test"})
+    return Fetcher(client=client, cache=Cache(tmp_path / "cache"))
+
+
 def test_resolve_known_drops():
     reg = load_default()
     for name in ("qwen3.8-27b", "Qwen3.8-27B", "Qwen/Qwen3.8-27B"):
@@ -112,6 +117,7 @@ def test_pulled_repo_marked_not_live(tmp_path):
     hf = next(r for r in live.repos if r.surface == "huggingface")
     assert hf.live is False
     assert hf.http_status == 404
+    assert hf.note == "not found / pulled"
 
 
 def test_fetch_config_returns_parsed_json(tmp_path):
@@ -166,3 +172,127 @@ def test_fetch_config_cached(tmp_path):
     fetcher.fetch_config(rec)
     # second call served from cache — only one network GET
     assert calls["n"] == 1
+
+
+@pytest.mark.parametrize("bad", [{}, {"error": "Not Found"}])
+def test_fetch_config_refetches_error_shaped_cache(tmp_path, bad):
+    reg = load_default()
+    rec = reg.resolve("qwen3.8-27b")
+    prior = reg.prior(rec)
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(200, json={"model_type": "qwen3", "hidden_size": 5120})
+
+    fetcher = _fetcher_with(tmp_path, handler)
+    fetcher._cache.set(f"config:{rec.model_id}:config.json", bad)
+    fetcher._cache.set(f"config:{prior.model_id}:config.json", bad)
+    assert fetcher.fetch_config(rec) == {"model_type": "qwen3", "hidden_size": 5120}
+    assert fetcher.fetch_config(prior) == {"model_type": "qwen3", "hidden_size": 5120}
+    assert calls["n"] == 2
+
+
+@pytest.mark.parametrize("bad", [{}, {"error": "Not Found"}, {"model_type": ""}])
+def test_fetch_config_rejects_error_shaped_http_200(tmp_path, bad):
+    rec = load_default().resolve("qwen3.8-27b")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=bad)
+
+    fetcher = _fetcher_with(tmp_path, handler)
+    with pytest.raises(ValueError):
+        fetcher.fetch_config(rec)
+    assert fetcher._cache.get(f"config:{rec.model_id}:config.json") is None
+
+
+@pytest.mark.parametrize("surface", ["hf", "ms"])
+@pytest.mark.parametrize("failure", ["connect_error", "timeout", "503", "429", "403"])
+def test_degraded_probe_raises_and_does_not_cache(tmp_path, surface, failure):
+    def failing(request: httpx.Request) -> httpx.Response:
+        if failure == "connect_error":
+            raise httpx.ConnectError("simulated outage", request=request)
+        if failure == "timeout":
+            raise httpx.ConnectTimeout("simulated connect timeout", request=request)
+        return httpx.Response(int(failure), text="upstream failure")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if surface == "hf" and url.startswith(HF):
+            return failing(request)
+        if surface == "ms" and url.startswith(MS):
+            return failing(request)
+        return _handler(request)
+
+    rec = load_default().resolve("qwen3.8-27b")
+    fetcher = _fetcher_with(tmp_path, handler)
+    with pytest.raises(Exception) as excinfo:
+        fetcher.fetch_live_status(rec)
+    assert fetcher._cache.get(f"live:{rec.model_id}") is None
+    assert not fetcher._cache._path(f"live:{rec.model_id}").exists()
+    if failure == "connect_error":
+        assert "simulated outage" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("body_kind", ["list", "string", "null", "non-json", "siblings-int"])
+def test_hf_probe_bad_200_body_is_diagnostic_not_live(tmp_path, body_kind):
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url == HF + "Qwen/Qwen3.8-27B":
+            if body_kind == "list":
+                return httpx.Response(200, json=[])
+            if body_kind == "string":
+                return httpx.Response(
+                    200, content=b'"error"', headers={"content-type": "application/json"}
+                )
+            if body_kind == "null":
+                return httpx.Response(
+                    200, content=b"null", headers={"content-type": "application/json"}
+                )
+            if body_kind == "non-json":
+                return httpx.Response(200, text="not json")
+            return httpx.Response(200, json={"siblings": 5})
+        return _handler(request)
+
+    rec = load_default().resolve("qwen3.8-27b")
+    live = _fetcher_with(tmp_path, handler).fetch_live_status(rec)
+    hf = next(r for r in live.repos if r.surface == "huggingface")
+    assert hf.live is False
+    assert hf.http_status == 200
+    assert hf.note
+
+
+def test_modelscope_probe_non_object_body_does_not_raise(tmp_path):
+    rec = load_default().resolve("qwen3.8-27b")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == MS + rec.modelscope_id:
+            return httpx.Response(200, json=[])
+        return _handler(request)
+
+    live = _fetcher_with(tmp_path, handler).fetch_live_status(rec)
+    ms = next(r for r in live.repos if r.surface == "modelscope")
+    assert ms.live is False
+    assert ms.http_status == 200
+    assert ms.note
+
+
+def test_healthy_second_fetch_makes_no_http_calls(tmp_path):
+    rec = load_default().resolve("qwen3.8-27b")
+    fetcher = _fetcher(tmp_path)
+    calls = {"n": 0}
+    orig = fetcher.client.get
+
+    def counting_get(url, *a, **kw):  # type: ignore[no-untyped-def]
+        calls["n"] += 1
+        return orig(url, *a, **kw)
+
+    fetcher.client.get = counting_get  # type: ignore[assignment]
+    first = fetcher.fetch_live_status(rec)
+    assert first.cache_hit is False
+    assert all(r.live for r in first.repos)
+    assert all(q.live for q in first.quant_inventory)
+    calls_after_first = calls["n"]
+    second = fetcher.fetch_live_status(rec)
+    assert second.cache_hit is True
+    assert calls["n"] == calls_after_first

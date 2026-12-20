@@ -9,6 +9,7 @@ payload.
 from __future__ import annotations
 
 import httpx
+import pytest
 
 from dropbrief.fetch import Cache, Fetcher
 from dropbrief.registry import load_default
@@ -149,3 +150,20 @@ def test_cache_set_never_raises_on_read_only_dir(tmp_path):
         assert Cache(ro).get("k") is None
     finally:
         ro.chmod(0o700)
+
+
+@pytest.mark.parametrize("raw", [b"\xff\xfe", b'{"fetched_at": "\xe4\xb8', b"{not json"])
+def test_undecodable_or_unparseable_cache_entry_is_a_miss(tmp_path, raw):
+    record = load_default().resolve("qwen3.8-27b")
+    fetcher = _fetcher(tmp_path)
+    key = f"live:{record.model_id}"
+    path = fetcher._cache._path(key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(raw)
+
+    assert fetcher._cache.get(key) is None
+    status = fetcher.fetch_live_status(record)
+    assert status.cache_hit is False
+    assert isinstance(status.repos, list)
+    # the undecodable/unparseable entry is replaced by the fresh fetch
+    assert fetcher._cache.get(key) is not None

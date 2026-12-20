@@ -42,6 +42,26 @@ USER_AGENT = f"dropbrief/{__version__} (+https://github.com/SuperMarioYL/dropbri
 DEFAULT_CACHE_DIR = Path(os.environ.get("DROPBRIEF_CACHE_DIR", Path.home() / ".dropbrief" / "cache"))
 
 
+class ProbeError(RuntimeError):
+    """A probe got a non-definitive answer (transport error or retryable HTTP status).
+
+    A transient upstream failure must not be cached as "not live" or turned
+    into a hold/quant-unavailable verdict; the caller surfaces this as a clean
+    fetch error instead.
+    """
+
+
+def _is_valid_config(data: dict) -> bool:
+    """A usable release config.json is an object with a non-empty string model_type.
+
+    Empty or error-shaped payloads (``{}``, ``{"error": "Not Found"}``) used to
+    pass the ``isinstance(dict)`` check and fabricate an identical-architecture
+    verdict from zero compared fields.
+    """
+    model_type = data.get("model_type")
+    return isinstance(model_type, str) and bool(model_type.strip())
+
+
 class Cache:
     """A tiny on-disk JSON cache with a TTL — the 15-min falsifier cache."""
 
@@ -59,7 +79,9 @@ class Cache:
             return None
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError):
+            # ValueError covers both malformed JSON and undecodable (non-UTF-8)
+            # bytes; either way the entry is a miss.
             return None
         # The envelope is the cache's own private format. Anything else (a torn
         # write, a hand edit, another tool) is a miss, not an error the operator
@@ -169,12 +191,14 @@ class Fetcher:
         path = config_path or record.config_path
         cache_key = f"config:{record.model_id}:{path}"
         cached = self._cache.get(cache_key)
-        if isinstance(cached, dict):
+        if isinstance(cached, dict) and _is_valid_config(cached):
             return cached
-        # A non-dict (or missing) entry is treated as a miss: feeding a
+        # A non-dict or error-shaped entry is treated as a miss: feeding a
         # poisoned payload into the arch-diff would fabricate a verdict.
         url = HUGGINGFACE_CONFIG.format(repo=record.hf_repo, path=path)
-        data = self._get_json_or_raise(url, expect_kind=dict)
+        data = self._get_json_or_raise(url)
+        if not _is_valid_config(data):
+            raise ValueError(f"invalid config payload at {url}: missing non-empty string model_type")
         self._cache.set(cache_key, data)
         return data
 
@@ -203,16 +227,44 @@ class Fetcher:
         try:
             resp = self.client.get(url)
         except httpx.HTTPError as exc:
-            return RepoStatus(surface="huggingface", repo=repo, http_status=None, live=False, note=f"error: {exc}")
-        if resp.status_code != 200:
+            raise ProbeError(str(exc) or type(exc).__name__) from exc
+        if resp.status_code in (404, 410):
             return RepoStatus(
                 surface="huggingface", repo=repo, http_status=resp.status_code, live=False, note="not found / pulled"
             )
+        if resp.status_code != 200:
+            # Retryable / non-definitive status (403, 408, 429, 5xx, ...): a
+            # transient failure, never a cached "not live" answer.
+            raise ProbeError(f"huggingface {repo}: HTTP {resp.status_code}")
         try:
             body = resp.json()
         except ValueError:
-            body = {}
-        siblings = body.get("siblings") or []
+            return RepoStatus(
+                surface="huggingface",
+                repo=repo,
+                http_status=200,
+                live=False,
+                note="invalid JSON response",
+            )
+        if not isinstance(body, dict):
+            return RepoStatus(
+                surface="huggingface",
+                repo=repo,
+                http_status=200,
+                live=False,
+                note=f"unexpected response shape: {type(body).__name__}",
+            )
+        siblings = body.get("siblings")
+        if siblings is None:
+            siblings = []
+        if not isinstance(siblings, list):
+            return RepoStatus(
+                surface="huggingface",
+                repo=repo,
+                http_status=200,
+                live=False,
+                note="unexpected response shape: siblings is not a list",
+            )
         files = [s.get("rfilename") for s in siblings if isinstance(s, dict) and s.get("rfilename")]
         return RepoStatus(
             surface="huggingface",
@@ -228,21 +280,53 @@ class Fetcher:
         try:
             resp = self.client.get(url)
         except httpx.HTTPError as exc:
-            return RepoStatus(surface="modelscope", repo=repo, http_status=None, live=False, note=f"error: {exc}")
-        if resp.status_code != 200:
+            raise ProbeError(str(exc) or type(exc).__name__) from exc
+        if resp.status_code in (404, 410):
             return RepoStatus(
                 surface="modelscope", repo=repo, http_status=resp.status_code, live=False, note="not found / pulled"
             )
+        if resp.status_code != 200:
+            raise ProbeError(f"modelscope {repo}: HTTP {resp.status_code}")
         try:
             body = resp.json()
         except ValueError:
-            body = {}
+            return RepoStatus(
+                surface="modelscope",
+                repo=repo,
+                http_status=200,
+                live=False,
+                note="invalid JSON response",
+            )
+        if not isinstance(body, dict):
+            return RepoStatus(
+                surface="modelscope",
+                repo=repo,
+                http_status=200,
+                live=False,
+                note=f"unexpected response shape: {type(body).__name__}",
+            )
         # ModelScope wraps payload in {"Data": {"Files": [{"Name": ...}]}}
-        data = body.get("Data") if isinstance(body, dict) else None
-        files = []
-        if isinstance(data, dict):
-            raw_files = data.get("Files") or []
-            files = [f.get("Name") for f in raw_files if isinstance(f, dict) and f.get("Name")]
+        data = body.get("Data")
+        if not isinstance(data, dict):
+            return RepoStatus(
+                surface="modelscope",
+                repo=repo,
+                http_status=200,
+                live=False,
+                note="unexpected response shape: Data is not an object",
+            )
+        raw_files = data.get("Files")
+        if raw_files is None:
+            raw_files = []
+        if not isinstance(raw_files, list):
+            return RepoStatus(
+                surface="modelscope",
+                repo=repo,
+                http_status=200,
+                live=False,
+                note="unexpected response shape: Files is not a list",
+            )
+        files = [f.get("Name") for f in raw_files if isinstance(f, dict) and f.get("Name")]
         return RepoStatus(
             surface="modelscope",
             repo=repo,
@@ -252,11 +336,14 @@ class Fetcher:
             note=f"{len(files)} files" if files else "live, no file list",
         )
 
-    def _get_json_or_raise(self, url: str, expect_kind: type) -> dict | list:
+    def _get_json_or_raise(self, url: str) -> dict:
         resp = self.client.get(url)
         resp.raise_for_status()
-        data = resp.json()
-        if not isinstance(data, expect_kind):
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise ValueError(f"invalid JSON at {url}: {exc}") from exc
+        if not isinstance(data, dict):
             raise ValueError(f"unexpected JSON shape at {url}: {type(data).__name__}")
         return data
 
