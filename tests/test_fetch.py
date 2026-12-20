@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from dropbrief.fetch import Cache, Fetcher
+from dropbrief.fetch import Cache, Fetcher, ProbeError
 from dropbrief.registry import load_default
 
 HF = "https://huggingface.co/api/models/"
@@ -226,7 +226,7 @@ def test_degraded_probe_raises_and_does_not_cache(tmp_path, surface, failure):
 
     rec = load_default().resolve("qwen3.8-27b")
     fetcher = _fetcher_with(tmp_path, handler)
-    with pytest.raises(Exception) as excinfo:
+    with pytest.raises(ProbeError) as excinfo:
         fetcher.fetch_live_status(rec)
     assert fetcher._cache.get(f"live:{rec.model_id}") is None
     assert not fetcher._cache._path(f"live:{rec.model_id}").exists()
@@ -234,7 +234,9 @@ def test_degraded_probe_raises_and_does_not_cache(tmp_path, surface, failure):
         assert "simulated outage" in str(excinfo.value)
 
 
-@pytest.mark.parametrize("body_kind", ["list", "string", "null", "non-json", "siblings-int"])
+@pytest.mark.parametrize(
+    "body_kind", ["list", "string", "null", "non-json", "siblings-int", "siblings-null"]
+)
 def test_hf_probe_bad_200_body_is_diagnostic_not_live(tmp_path, body_kind):
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
@@ -251,15 +253,55 @@ def test_hf_probe_bad_200_body_is_diagnostic_not_live(tmp_path, body_kind):
                 )
             if body_kind == "non-json":
                 return httpx.Response(200, text="not json")
+            if body_kind == "siblings-null":
+                return httpx.Response(200, json={"siblings": None})
             return httpx.Response(200, json={"siblings": 5})
         return _handler(request)
 
     rec = load_default().resolve("qwen3.8-27b")
-    live = _fetcher_with(tmp_path, handler).fetch_live_status(rec)
+    fetcher = _fetcher_with(tmp_path, handler)
+    live = fetcher.fetch_live_status(rec)
     hf = next(r for r in live.repos if r.surface == "huggingface")
     assert hf.live is False
     assert hf.http_status == 200
     assert hf.note
+    # A malformed 200 is not a definitive answer, so it must not be cached.
+    assert fetcher._cache.get(f"live:{rec.model_id}") is None
+
+
+def test_malformed_200_is_not_cached_and_refetches(tmp_path):
+    rec = load_default().resolve("qwen3.8-27b")
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == HF + rec.hf_repo:
+            calls["n"] += 1
+            return httpx.Response(200, json=[])
+        return _handler(request)
+
+    fetcher = _fetcher_with(tmp_path, handler)
+    first = fetcher.fetch_live_status(rec)
+    assert first.cache_hit is False
+    assert fetcher._cache.get(f"live:{rec.model_id}") is None
+    second = fetcher.fetch_live_status(rec)
+    assert second.cache_hit is False
+    assert calls["n"] == 2
+
+
+def test_malformed_quant_probe_blocks_live_cache(tmp_path):
+    rec = load_default().resolve("qwen3.8-27b")
+    quant_repo = rec.quants[0].repo
+    assert rec.quants[0].surface == "huggingface"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == HF + quant_repo:
+            return httpx.Response(200, json={"siblings": None})
+        return _handler(request)
+
+    fetcher = _fetcher_with(tmp_path, handler)
+    live = fetcher.fetch_live_status(rec)
+    assert all(q.live is False for q in live.quant_inventory if q.repo == quant_repo)
+    assert fetcher._cache.get(f"live:{rec.model_id}") is None
 
 
 def test_modelscope_probe_non_object_body_does_not_raise(tmp_path):
@@ -270,11 +312,30 @@ def test_modelscope_probe_non_object_body_does_not_raise(tmp_path):
             return httpx.Response(200, json=[])
         return _handler(request)
 
-    live = _fetcher_with(tmp_path, handler).fetch_live_status(rec)
+    fetcher = _fetcher_with(tmp_path, handler)
+    live = fetcher.fetch_live_status(rec)
     ms = next(r for r in live.repos if r.surface == "modelscope")
     assert ms.live is False
     assert ms.http_status == 200
     assert ms.note
+    assert fetcher._cache.get(f"live:{rec.model_id}") is None
+
+
+def test_modelscope_null_files_is_diagnostic_not_live(tmp_path):
+    rec = load_default().resolve("qwen3.8-27b")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == MS + rec.modelscope_id:
+            return httpx.Response(200, json={"Data": {"Files": None}})
+        return _handler(request)
+
+    fetcher = _fetcher_with(tmp_path, handler)
+    live = fetcher.fetch_live_status(rec)
+    ms = next(r for r in live.repos if r.surface == "modelscope")
+    assert ms.live is False
+    assert ms.http_status == 200
+    assert "not a list" in ms.note
+    assert fetcher._cache.get(f"live:{rec.model_id}") is None
 
 
 def test_healthy_second_fetch_makes_no_http_calls(tmp_path):

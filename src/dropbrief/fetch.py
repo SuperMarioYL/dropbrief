@@ -24,6 +24,7 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 import httpx
 from pydantic import ValidationError
@@ -49,6 +50,18 @@ class ProbeError(RuntimeError):
     into a hold/quant-unavailable verdict; the caller surfaces this as a clean
     fetch error instead.
     """
+
+
+class _ProbeOutcome(NamedTuple):
+    """One probe's status plus whether the upstream gave a definitive answer.
+
+    A malformed HTTP 200 body is reported as a diagnostic non-live row (m25),
+    but it is not definitive: it must not be cached for 15 minutes as if the
+    repo had been checked (m19).
+    """
+
+    status: RepoStatus
+    definitive: bool
 
 
 def _is_valid_config(data: dict) -> bool:
@@ -167,14 +180,18 @@ class Fetcher:
                 # refetch rather than crash.
                 pass
 
-        repos = [self._probe_hf(record.hf_repo), self._probe_modelscope(record.modelscope_id)]
-        quants = self._fetch_quant_inventory(record)
+        repo_probes = [
+            self._probe_hf(record.hf_repo),
+            self._probe_modelscope(record.modelscope_id),
+        ]
+        quants, quant_definitive = self._probe_quant_inventory(record)
         status = LiveStatus(
             model_id=record.model_id,
-            repos=repos,
+            repos=[probe.status for probe in repo_probes],
             quant_inventory=quants,
         )
-        self._cache.set(cache_key, status.model_dump(mode="json"))
+        if all(probe.definitive for probe in repo_probes) and quant_definitive:
+            self._cache.set(cache_key, status.model_dump(mode="json"))
         return status
 
     def fetch_quant_inventory(self, record: ModelRecord) -> list[QuantArtifact]:
@@ -205,32 +222,44 @@ class Fetcher:
     # -- internals ----------------------------------------------------------
 
     def _fetch_quant_inventory(self, record: ModelRecord) -> list[QuantArtifact]:
+        return self._probe_quant_inventory(record)[0]
+
+    def _probe_quant_inventory(self, record: ModelRecord) -> tuple[list[QuantArtifact], bool]:
         out: list[QuantArtifact] = []
+        definitive = True
         for spec in record.quants:
             if spec.surface == "modelscope":
-                repo_status = self._probe_modelscope(spec.repo)
+                probe = self._probe_modelscope(spec.repo)
             else:
-                repo_status = self._probe_hf(spec.repo)
+                probe = self._probe_hf(spec.repo)
+            definitive = definitive and probe.definitive
             out.append(
                 QuantArtifact(
                     kind=spec.kind,
                     repo=spec.repo,
                     surface=spec.surface,
                     files=[],
-                    live=repo_status.live,
+                    live=probe.status.live,
                 )
             )
-        return out
+        return out, definitive
 
-    def _probe_hf(self, repo: str) -> RepoStatus:
+    def _probe_hf(self, repo: str) -> _ProbeOutcome:
         url = HUGGINGFACE_API.format(repo=repo)
         try:
             resp = self.client.get(url)
         except httpx.HTTPError as exc:
             raise ProbeError(str(exc) or type(exc).__name__) from exc
         if resp.status_code in (404, 410):
-            return RepoStatus(
-                surface="huggingface", repo=repo, http_status=resp.status_code, live=False, note="not found / pulled"
+            return _ProbeOutcome(
+                RepoStatus(
+                    surface="huggingface",
+                    repo=repo,
+                    http_status=resp.status_code,
+                    live=False,
+                    note="not found / pulled",
+                ),
+                True,
             )
         if resp.status_code != 200:
             # Retryable / non-definitive status (403, 408, 429, 5xx, ...): a
@@ -239,101 +268,131 @@ class Fetcher:
         try:
             body = resp.json()
         except ValueError:
-            return RepoStatus(
-                surface="huggingface",
-                repo=repo,
-                http_status=200,
-                live=False,
-                note="invalid JSON response",
+            return _ProbeOutcome(
+                RepoStatus(
+                    surface="huggingface",
+                    repo=repo,
+                    http_status=200,
+                    live=False,
+                    note="invalid JSON response",
+                ),
+                False,
             )
         if not isinstance(body, dict):
-            return RepoStatus(
-                surface="huggingface",
-                repo=repo,
-                http_status=200,
-                live=False,
-                note=f"unexpected response shape: {type(body).__name__}",
+            return _ProbeOutcome(
+                RepoStatus(
+                    surface="huggingface",
+                    repo=repo,
+                    http_status=200,
+                    live=False,
+                    note=f"unexpected response shape: {type(body).__name__}",
+                ),
+                False,
             )
-        siblings = body.get("siblings")
-        if siblings is None:
-            siblings = []
-        if not isinstance(siblings, list):
-            return RepoStatus(
-                surface="huggingface",
-                repo=repo,
-                http_status=200,
-                live=False,
-                note="unexpected response shape: siblings is not a list",
+        if "siblings" in body and not isinstance(body["siblings"], list):
+            return _ProbeOutcome(
+                RepoStatus(
+                    surface="huggingface",
+                    repo=repo,
+                    http_status=200,
+                    live=False,
+                    note="unexpected response shape: siblings is not a list",
+                ),
+                False,
             )
+        siblings = body.get("siblings") or []
         files = [s.get("rfilename") for s in siblings if isinstance(s, dict) and s.get("rfilename")]
-        return RepoStatus(
-            surface="huggingface",
-            repo=repo,
-            http_status=200,
-            live=True,
-            file_count=len(files),
-            note=f"{len(files)} files" if files else "live, no file list",
+        return _ProbeOutcome(
+            RepoStatus(
+                surface="huggingface",
+                repo=repo,
+                http_status=200,
+                live=True,
+                file_count=len(files),
+                note=f"{len(files)} files" if files else "live, no file list",
+            ),
+            True,
         )
 
-    def _probe_modelscope(self, repo: str) -> RepoStatus:
+    def _probe_modelscope(self, repo: str) -> _ProbeOutcome:
         url = MODELSCOPE_API.format(repo=repo)
         try:
             resp = self.client.get(url)
         except httpx.HTTPError as exc:
             raise ProbeError(str(exc) or type(exc).__name__) from exc
         if resp.status_code in (404, 410):
-            return RepoStatus(
-                surface="modelscope", repo=repo, http_status=resp.status_code, live=False, note="not found / pulled"
+            return _ProbeOutcome(
+                RepoStatus(
+                    surface="modelscope",
+                    repo=repo,
+                    http_status=resp.status_code,
+                    live=False,
+                    note="not found / pulled",
+                ),
+                True,
             )
         if resp.status_code != 200:
             raise ProbeError(f"modelscope {repo}: HTTP {resp.status_code}")
         try:
             body = resp.json()
         except ValueError:
-            return RepoStatus(
-                surface="modelscope",
-                repo=repo,
-                http_status=200,
-                live=False,
-                note="invalid JSON response",
+            return _ProbeOutcome(
+                RepoStatus(
+                    surface="modelscope",
+                    repo=repo,
+                    http_status=200,
+                    live=False,
+                    note="invalid JSON response",
+                ),
+                False,
             )
         if not isinstance(body, dict):
-            return RepoStatus(
-                surface="modelscope",
-                repo=repo,
-                http_status=200,
-                live=False,
-                note=f"unexpected response shape: {type(body).__name__}",
+            return _ProbeOutcome(
+                RepoStatus(
+                    surface="modelscope",
+                    repo=repo,
+                    http_status=200,
+                    live=False,
+                    note=f"unexpected response shape: {type(body).__name__}",
+                ),
+                False,
             )
         # ModelScope wraps payload in {"Data": {"Files": [{"Name": ...}]}}
         data = body.get("Data")
         if not isinstance(data, dict):
-            return RepoStatus(
-                surface="modelscope",
-                repo=repo,
-                http_status=200,
-                live=False,
-                note="unexpected response shape: Data is not an object",
+            return _ProbeOutcome(
+                RepoStatus(
+                    surface="modelscope",
+                    repo=repo,
+                    http_status=200,
+                    live=False,
+                    note="unexpected response shape: Data is not an object",
+                ),
+                False,
             )
-        raw_files = data.get("Files")
-        if raw_files is None:
-            raw_files = []
-        if not isinstance(raw_files, list):
-            return RepoStatus(
-                surface="modelscope",
-                repo=repo,
-                http_status=200,
-                live=False,
-                note="unexpected response shape: Files is not a list",
+        if "Files" in data and not isinstance(data["Files"], list):
+            return _ProbeOutcome(
+                RepoStatus(
+                    surface="modelscope",
+                    repo=repo,
+                    http_status=200,
+                    live=False,
+                    note="unexpected response shape: Files is not a list",
+                ),
+                False,
             )
+        raw_files = data.get("Files") or []
         files = [f.get("Name") for f in raw_files if isinstance(f, dict) and f.get("Name")]
-        return RepoStatus(
-            surface="modelscope",
-            repo=repo,
-            http_status=200,
-            live=True,
-            file_count=len(files),
-            note=f"{len(files)} files" if files else "live, no file list",
+        return _ProbeOutcome(
+            RepoStatus(
+                surface="modelscope",
+                repo=repo,
+                http_status=200,
+                live=True,
+                file_count=len(files),
+                note=f"{len(files)} files" if files else "live, no file list",
+            ),
+            True,
         )
 
     def _get_json_or_raise(self, url: str) -> dict:
