@@ -16,7 +16,7 @@ from dropbrief import fetch
 from dropbrief.cli import app
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-EXPECTED = "0.4.0"
+EXPECTED = "0.5.0"
 
 
 def test_version_file():
@@ -46,6 +46,7 @@ def test_changelog_has_recent_sections():
     assert "[0.2.0]" in text
     assert "[0.3.0]" in text
     assert "[0.4.0]" in text
+    assert "[0.5.0]" in text
 
 
 def test_changelog_has_release_link_for_current_version():

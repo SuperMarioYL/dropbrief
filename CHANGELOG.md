@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.5.0] - 2026-12-21
+
+### Fixed
+
+- Empty or error-shaped `config.json` dicts no longer fabricate an
+  identical-architecture verdict: `fetch_config` accepts a config dict only
+  when it has a non-empty string `model_type`, and zero compared fields are
+  treated as indeterminate instead of identical (`src/dropbrief/fetch.py`,
+  `src/dropbrief/archdiff.py`, `src/dropbrief/briefing.py`).
+- Transient upstream probe failures (transport errors, HTTP 429/5xx) are no
+  longer cached as "not live" and no longer drive a hold verdict or overwrite
+  a valid offline snapshot; they surface as a clean fetch error
+  (`src/dropbrief/fetch.py`, `src/dropbrief/cli.py`).
+- Snapshot and briefing writes are atomic: a partial write leaves the
+  previous valid file intact instead of truncating it
+  (`src/dropbrief/snapshot.py`, `src/dropbrief/briefing.py`).
+- A cache file containing invalid UTF-8 is treated as a miss instead of
+  raising `UnicodeDecodeError` (`src/dropbrief/fetch.py`).
+- Reordering a list-valued config field is no longer reported as an
+  architecture change (`src/dropbrief/archdiff.py`).
+- An unreadable offline snapshot (directory or permission error) and an
+  out-of-set verdict/change value in a schema-valid snapshot now produce the
+  documented one-line corrupt-snapshot error instead of a traceback
+  (`src/dropbrief/snapshot.py`, `src/dropbrief/__init__.py`).
+- HuggingFace API 200 bodies with the wrong JSON shape return a diagnostic
+  `RepoStatus` instead of crashing `status`, and non-JSON 200s are no longer
+  reported live (`src/dropbrief/fetch.py`).
+
+### Changed
+
+- Version lockstep to 0.5.0 across `VERSION`, `pyproject.toml`,
+  `__version__`, `web/site.json` `meta.content_version`, and the demo record.
+
 ## [0.4.0] - 2026-11-18
 
 ### Fixed
@@ -89,6 +122,7 @@
   `dropbrief brief` (one-screen decision briefing) with `--offline` air-gap
   snapshot support, and the Qwen / GLM / DeepSeek / Kimi model-family registry.
 
+[0.5.0]: https://github.com/SuperMarioYL/dropbrief/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/SuperMarioYL/dropbrief/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/SuperMarioYL/dropbrief/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/SuperMarioYL/dropbrief/compare/v0.1.0...v0.2.0
